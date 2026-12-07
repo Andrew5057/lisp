@@ -3,7 +3,7 @@
 version = 4
 
 [[package]]
-name = "lisp-rs"
+name = "lisp"
 version = "0.1.0"
 dependencies = [
  "thiserror",

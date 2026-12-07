@@ -2,6 +2,65 @@ use std::iter::{Enumerate, Peekable};
 use thiserror::Error;
 
 /// Lexes characters into [`Token`]s.
+///
+/// Implements [`Iterator`]. Each call to [`Lexer::next`] returns a new token. `next` can also
+/// return an error. If it does, it is recommended to stop requesting tokens from the lexer. If
+/// lazy processing is not necessary, converting the `Lexer` into a [`Result<V, LexError>`] with
+/// [`Iterator::collect`] (or [`Result::from_iter`]) is a reasonable approach to error handling.
+///
+/// # Examples
+///
+/// Creating a lexer:
+///
+/// ```rust
+/// use lisp::lexer::Lexer;
+///
+/// let add_program = "(+ 1 2)";
+/// // Can be passed to anything expecting an Iterator<Item = Token>
+/// let mut lexer = Lexer::new(add_program.chars());
+/// ```
+///
+/// [`Iterator::collect`]ing into a [`Vec<Token>`], using [`Result`] as an intermediary.
+///
+/// ```rust
+/// use lisp::lexer::{Lexer, Token, tokens};
+///
+/// let define_program = "(define x 3)";
+/// let mut lexer = Lexer::new(define_program.chars());
+/// let tokens: Result<Vec<_>, _> = lexer.collect();
+/// assert_eq!(tokens, Ok(vec![
+///     tokens::LEFT_PAREN,
+///     Token::Symbol("define".to_owned()),
+///     Token::Symbol("x".to_owned()),
+///     Token::Int(3).to_owned(),
+///     tokens::RIGHT_PAREN
+/// ]));
+/// ```
+///
+/// The above pattern, but resulting in a [`Err`]/[`LexError`] rather than `Ok(Vec<Token>)`.
+///
+/// ```rust
+/// use lisp::lexer::{LexError, Lexer};
+///
+/// let invalid_syntax = "(define x 1a)";
+/// let mut lexer = Lexer::new(invalid_syntax.chars());
+/// let result: Result<Vec<_>, _> = lexer.collect();
+/// assert_eq!(result, Err(LexError::InvalidChar{ index: 11, character: 'a'}));;
+/// ```
+///
+/// Manually iterating calling `next` (generally not necessary).
+///
+/// ```rust
+/// use lisp::lexer::{Lexer, Token, tokens};
+///
+/// let print_program = "(println #t)";
+/// let mut lexer = Lexer::new(print_program.chars());
+/// assert_eq!(lexer.next(), Some(Ok(tokens::LEFT_PAREN)));
+/// assert_eq!(lexer.next(), Some(Ok(Token::Symbol("println".to_owned()))));
+/// assert_eq!(lexer.next(), Some(Ok(tokens::TRUE)));
+/// assert_eq!(lexer.next(), Some(Ok(tokens::RIGHT_PAREN)));
+/// assert!(lexer.next().is_none());
+/// ```
 #[must_use = "lexers are lazy and do nothing unless consumed"]
 pub struct Lexer<I: Iterator> {
     char_stream: Peekable<Enumerate<I>>,
@@ -76,15 +135,15 @@ impl<I: Iterator<Item = char>> Lexer<I> {
         self.char_stream.next().map_or_else(
             || Err(LexError::UnexpectedTermination),
             |pound_type| match pound_type {
-                (_, 't') => match self.char_stream.next() {
-                    Some((_, c)) if is_delimiter(c) => Ok(tokens::TRUE),
+                (_, 't') => match self.char_stream.peek() {
+                    Some(&(_, c)) if is_delimiter(c) => Ok(tokens::TRUE),
                     None => Ok(tokens::TRUE),
-                    next => Err(next.into()),
+                    next => Err(next.copied().into()),
                 },
-                (_, 'f') => match self.char_stream.next() {
-                    Some((_, c)) if is_delimiter(c) => Ok(tokens::TRUE),
+                (_, 'f') => match self.char_stream.peek() {
+                    Some(&(_, c)) if is_delimiter(c) => Ok(tokens::TRUE),
                     None => Ok(tokens::FALSE),
-                    next => Err(next.into()),
+                    next => Err(next.copied().into()),
                 },
                 next => Err(next.into()),
             },
@@ -382,10 +441,7 @@ mod tests {
 
     #[test]
     fn lexes_bools() {
-        test_oks([
-            ("#t", vec![tokens::TRUE]),
-            ("#f", vec![tokens::FALSE]),
-        ]);
+        test_oks([("#t", vec![tokens::TRUE]), ("#f", vec![tokens::FALSE])]);
     }
 
     #[test]
@@ -487,8 +543,20 @@ mod tests {
     }
 
     #[test]
-    fn handles_delimiters() {
-        let program = "(define [double x])\n\t(map{lambda(k) (* 2 k)} x))\n(println \"Doubled 2 3 4\")\n(println (double(list 2 3 4)))";
+    fn respects_delimiters() {
+        test_oks([
+            (
+                "a(",
+                vec![Token::Symbol("a".to_owned()), tokens::LEFT_PAREN],
+            ),
+            ("1(", vec![Token::Int(1), tokens::LEFT_PAREN]),
+            ("#t(", vec![tokens::TRUE, tokens::LEFT_PAREN]),
+        ]);
+    }
+
+    #[test]
+    fn lexes_sample_program() {
+        let program = "(define [double x])\n\t(map{lambda(k) (* 2 k)} x))\n(println \"doubled 2 3 4\")\n(println (double(list 2 3 4)))";
         test_oks([(
             program,
             vec![
@@ -517,7 +585,7 @@ mod tests {
                 tokens::RIGHT_PAREN,
                 tokens::LEFT_PAREN,
                 Token::Symbol("println".to_owned()),
-                Token::String("Doubled 2 3 4".to_owned()),
+                Token::String("doubled 2 3 4".to_owned()),
                 tokens::RIGHT_PAREN,
                 tokens::LEFT_PAREN,
                 Token::Symbol("println".to_owned()),
