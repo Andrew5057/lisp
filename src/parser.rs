@@ -1,0 +1,199 @@
+use crate::lexer::{ParenType, Token};
+
+use std::iter::{Enumerate, Peekable};
+use thiserror::Error;
+
+#[must_use = "parsers are lazy and do nothing unless consumed"]
+pub struct Parser<I: Iterator> {
+    token_stream: Peekable<Enumerate<I>>,
+}
+
+impl<I: Iterator<Item = Token>> Parser<I> {
+    pub fn new(token_stream: impl IntoIterator<IntoIter = I>) -> Self {
+        Self {
+            token_stream: token_stream.into_iter().enumerate().peekable(),
+        }
+    }
+
+    fn try_lex_s_expr(&mut self) -> Option<Result<SExpr, ParseError>> {
+        Some(match self.token_stream.next()? {
+            (_, Token::LeftParen(left_paren_type)) => self.try_lex_list(left_paren_type),
+            (index, Token::RightParen(paren_type)) => {
+                Err(ParseError::UnopenedParen { index, paren_type })
+            }
+            (_, Token::Int(val)) => Ok(SExpr::Int(val)),
+            (_, Token::Symbol(val)) => Ok(SExpr::Symbol(val)),
+            (_, Token::Bool(val)) => Ok(SExpr::Bool(val)),
+            (_, Token::String(val)) => Ok(SExpr::String(val)),
+        })
+    }
+
+    fn try_lex_list(&mut self, left_paren_type: ParenType) -> Result<SExpr, ParseError> {
+        let mut list: Vec<SExpr> = Vec::new();
+        loop {
+            match self.token_stream.peek() {
+                None => {
+                    return Err(ParseError::UnclosedParen {
+                        paren_type: left_paren_type,
+                    });
+                }
+                Some(&(index, Token::RightParen(right_paren_type))) => {
+                    self.token_stream.next();
+                    if left_paren_type == right_paren_type {
+                        return Ok(SExpr::List(list));
+                    }
+                    return Err(ParseError::UnopenedParen {
+                        index,
+                        paren_type: right_paren_type,
+                    });
+                }
+                _ => {
+                    let parsed_expr = self
+                        .try_lex_s_expr()
+                        .expect("the None branch above guarantees this is Some");
+                    match parsed_expr {
+                        Err(_) => return parsed_expr,
+                        Ok(s_expr) => list.push(s_expr),
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl<I: Iterator<Item = Token>> Iterator for Parser<I> {
+    type Item = Result<SExpr, ParseError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.try_lex_s_expr()
+    }
+}
+
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug)]
+pub enum SExpr {
+    Int(i32),
+    Symbol(String),
+    Bool(bool),
+    String(String),
+    List(Vec<SExpr>),
+}
+
+#[derive(Error, Clone, PartialEq, Debug)]
+#[non_exhaustive]
+#[must_use = "this is an error type and shouldn't be ignored"]
+pub enum ParseError {
+    #[error("Parse error: Unclosed left parenthesis of type {paren_type}")]
+    UnclosedParen { paren_type: ParenType },
+
+    #[error("Parse error: Unopened right parenthesis of type {paren_type} at index {index}")]
+    UnopenedParen { index: usize, paren_type: ParenType },
+
+    #[error(
+        "Parse error: Right-parenthesis type {right_paren_type} didn't match {left_paren_type} at index {index}"
+    )]
+    MismatchedParens {
+        index: usize,
+        left_paren_type: ParenType,
+        right_paren_type: ParenType,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAREN_TYPES: [ParenType; 3] = [ParenType::Paren, ParenType::Bracket, ParenType::Brace];
+
+    fn terminals() -> [(Token, SExpr); 6] {
+        [
+            (Token::Int(1), SExpr::Int(1)),
+            (Token::Int(-1), SExpr::Int(-1)),
+            (
+                Token::Symbol("foo".to_owned()),
+                SExpr::Symbol("foo".to_owned()),
+            ),
+            (Token::Bool(true), SExpr::Bool(true)),
+            (Token::Bool(false), SExpr::Bool(false)),
+            (
+                Token::String("bar".to_owned()),
+                SExpr::String("bar".to_owned()),
+            ),
+        ]
+    }
+
+    fn assert_parses_to(tokens: impl IntoIterator<Item = Token>, expected: Vec<SExpr>) {
+        let parsed: Result<Vec<_>, _> = Parser::new(tokens).collect();
+        assert_eq!(parsed, Ok(expected));
+    }
+
+    #[test]
+    fn parses_terminals() {
+        terminals()
+            .into_iter()
+            .for_each(|(token, s_expr)| assert_parses_to([token], vec![s_expr]));
+    }
+
+    #[test]
+    fn parses_empty_lists() {
+        for paren_type in PAREN_TYPES {
+            let tokens = [Token::LeftParen(paren_type), Token::RightParen(paren_type)];
+            assert_parses_to(tokens, vec![SExpr::List(vec![])]);
+        }
+    }
+
+    #[test]
+    fn parses_singleton_lists() {
+        for paren_type in PAREN_TYPES {
+            for (terminal, s_expr) in terminals() {
+                let tokens = [
+                    Token::LeftParen(paren_type),
+                    terminal,
+                    Token::RightParen(paren_type),
+                ];
+                let list_expr = SExpr::List(vec![s_expr]);
+                assert_parses_to(tokens, vec![list_expr]);
+            }
+        }
+    }
+
+    fn list_tokens(
+        list_body: impl IntoIterator<Item = Token>,
+        paren_type: ParenType,
+    ) -> Vec<Token> {
+        let mut tokens = Vec::new();
+        tokens.push(Token::LeftParen(paren_type));
+        tokens.extend(list_body);
+        tokens.push(Token::RightParen(paren_type));
+        tokens
+    }
+
+    #[test]
+    fn parses_flat_lists() {
+        let s_exprs = terminals().map(|(_, s_expr)| s_expr).to_vec();
+        let expected = vec![SExpr::List(s_exprs)];
+        for paren_type in PAREN_TYPES {
+            let tokens = list_tokens(terminals().map(|(token, _)| token), paren_type);
+            assert_parses_to(tokens, expected.clone());
+        }
+    }
+
+    #[test]
+    fn parses_nested_lists() {
+        let inner_token_lists = PAREN_TYPES
+            .map(|paren_type| list_tokens(terminals().map(|(token, _)| token), paren_type));
+        let body_tokens = inner_token_lists.into_iter().flatten();
+
+        let inner_s_expr = SExpr::List(terminals().map(|(_, s_expr)| s_expr).to_vec());
+        let outer_s_expr = SExpr::List(vec![
+            inner_s_expr.clone(),
+            inner_s_expr.clone(),
+            inner_s_expr.clone(),
+        ]);
+        let expected = vec![outer_s_expr];
+
+        for paren_type in PAREN_TYPES {
+            let tokens = list_tokens(body_tokens.clone(), paren_type);
+            assert_parses_to(tokens, expected.clone());
+        }
+    }
+}

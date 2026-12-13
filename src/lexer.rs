@@ -1,3 +1,4 @@
+use std::fmt;
 use std::iter::{Enumerate, Peekable};
 use thiserror::Error;
 
@@ -276,6 +277,16 @@ pub enum ParenType {
     Bracket,
     /// Curly braces: `{` and `}`.
     Brace,
+}
+
+impl fmt::Display for ParenType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Paren => write!(f, "parenthesis (round)"),
+            Self::Bracket => write!(f, "bracket (square)"),
+            Self::Brace => write!(f, "brace (curly)"),
+        }
+    }
 }
 
 /// Determines whether the given character is considered a Lisp delimiter.
