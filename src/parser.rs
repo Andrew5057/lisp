@@ -42,9 +42,10 @@ impl<I: Iterator<Item = Token>> Parser<I> {
                     if left_paren_type == right_paren_type {
                         return Ok(SExpr::List(list));
                     }
-                    return Err(ParseError::UnopenedParen {
+                    return Err(ParseError::MismatchedParens {
                         index,
-                        paren_type: right_paren_type,
+                        left_paren_type,
+                        right_paren_type,
                     });
                 }
                 _ => {
@@ -160,8 +161,7 @@ mod tests {
         list_body: impl IntoIterator<Item = Token>,
         paren_type: ParenType,
     ) -> Vec<Token> {
-        let mut tokens = Vec::new();
-        tokens.push(Token::LeftParen(paren_type));
+        let mut tokens = vec![Token::LeftParen(paren_type)];
         tokens.extend(list_body);
         tokens.push(Token::RightParen(paren_type));
         tokens
@@ -194,6 +194,53 @@ mod tests {
         for paren_type in PAREN_TYPES {
             let tokens = list_tokens(body_tokens.clone(), paren_type);
             assert_parses_to(tokens, expected.clone());
+        }
+    }
+
+    fn assert_rejects(tokens: impl IntoIterator<Item = Token>, error: ParseError) {
+        let result: Result<Vec<_>, _> = Parser::new(tokens).collect();
+        assert_eq!(result, Err(error));
+    }
+
+    #[test]
+    fn rejects_single_left_paren() {
+        for paren_type in PAREN_TYPES {
+            assert_rejects(
+                [Token::LeftParen(paren_type)],
+                ParseError::UnclosedParen { paren_type },
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_single_right_paren() {
+        for paren_type in PAREN_TYPES {
+            assert_rejects(
+                [Token::RightParen(paren_type)],
+                ParseError::UnopenedParen {
+                    index: 0,
+                    paren_type: paren_type,
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_mismatched_parens() {
+        for left in PAREN_TYPES {
+            for right in PAREN_TYPES {
+                if left == right {
+                    continue;
+                }
+                assert_rejects(
+                    [Token::LeftParen(left), Token::RightParen(right)],
+                    ParseError::MismatchedParens {
+                        index: 1,
+                        left_paren_type: left,
+                        right_paren_type: right,
+                    },
+                );
+            }
         }
     }
 }
