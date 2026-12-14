@@ -64,27 +64,27 @@ use thiserror::Error;
 /// ```
 #[must_use = "lexers are lazy and do nothing unless consumed"]
 pub struct Lexer<I: Iterator> {
-    char_stream: Peekable<Enumerate<I>>,
+    characters: Peekable<Enumerate<I>>,
 }
 
 impl<I: Iterator<Item = char>> Lexer<I> {
     /// Creates a `Lexer` that iterates over characters from the given iterator.
-    pub fn new(char_stream: impl IntoIterator<IntoIter = I>) -> Self {
+    pub fn new(characters: impl IntoIterator<IntoIter = I>) -> Self {
         Self {
-            char_stream: char_stream.into_iter().enumerate().peekable(),
+            characters: characters.into_iter().enumerate().peekable(),
         }
     }
 
     #[must_use = "peeking does not consume characters"]
     fn peek_char(&mut self) -> Option<char> {
-        self.char_stream.peek().map(|&(_, character)| character)
+        self.characters.peek().map(|&(_, character)| character)
     }
 
     fn skip_whitespace(&mut self) {
         while let Some(c) = self.peek_char()
             && c.is_whitespace()
         {
-            self.char_stream.next();
+            self.characters.next();
         }
     }
 
@@ -94,7 +94,7 @@ impl<I: Iterator<Item = char>> Lexer<I> {
             && !is_delimiter(c)
         {
             string.push(c);
-            self.char_stream.next();
+            self.characters.next();
         }
         string
     }
@@ -112,9 +112,9 @@ impl<I: Iterator<Item = char>> Lexer<I> {
                 Some(d) => d.try_into().expect("should be an ASCII digit"),
             };
             sum = 10 * sum + next_digit;
-            self.char_stream.next();
+            self.characters.next();
         }
-        match self.char_stream.peek() {
+        match self.characters.peek() {
             Some(&(_, c)) if is_delimiter(c) => Ok(Token::Int(sum)),
             None => Ok(Token::Int(sum)),
             next => Err(next.copied().into()),
@@ -122,7 +122,7 @@ impl<I: Iterator<Item = char>> Lexer<I> {
     }
 
     fn try_lex_negative_int(&mut self) -> Result<Token, LexError> {
-        let positive_int = match self.char_stream.next() {
+        let positive_int = match self.characters.next() {
             Some((_, c)) if c.is_ascii_digit() => self.try_lex_int(c),
             next => Err(next.into()),
         };
@@ -133,15 +133,15 @@ impl<I: Iterator<Item = char>> Lexer<I> {
     }
 
     fn try_lex_pound(&mut self) -> Result<Token, LexError> {
-        self.char_stream.next().map_or_else(
+        self.characters.next().map_or_else(
             || Err(LexError::UnexpectedTermination),
             |pound_type| match pound_type {
-                (_, 't') => match self.char_stream.peek() {
+                (_, 't') => match self.characters.peek() {
                     Some(&(_, c)) if is_delimiter(c) => Ok(tokens::TRUE),
                     None => Ok(tokens::TRUE),
                     next => Err(next.copied().into()),
                 },
-                (_, 'f') => match self.char_stream.peek() {
+                (_, 'f') => match self.characters.peek() {
                     Some(&(_, c)) if is_delimiter(c) => Ok(tokens::TRUE),
                     None => Ok(tokens::FALSE),
                     next => Err(next.copied().into()),
@@ -153,7 +153,7 @@ impl<I: Iterator<Item = char>> Lexer<I> {
 
     fn try_lex_string(&mut self) -> Result<Token, LexError> {
         let mut string = String::new();
-        while let Some((_, next)) = self.char_stream.next() {
+        while let Some((_, next)) = self.characters.next() {
             match next {
                 '"' => {
                     return Ok(Token::String(string));
@@ -170,7 +170,7 @@ impl<I: Iterator<Item = char>> Lexer<I> {
     }
 
     fn try_escape(&mut self) -> Result<char, LexError> {
-        self.char_stream.next().map_or(
+        self.characters.next().map_or(
             Err(LexError::UnexpectedTermination),
             |(index, character)| escape_character(character).ok_or((index, character).into()),
         )
@@ -196,7 +196,7 @@ impl<I: Iterator<Item = char>> Iterator for Lexer<I> {
     fn next(&mut self) -> Option<Self::Item> {
         self.skip_whitespace();
 
-        self.char_stream.next().map(|(_, next)| match next {
+        self.characters.next().map(|(_, next)| match next {
             '(' => Ok(tokens::LEFT_PAREN),
             '[' => Ok(tokens::LEFT_BRACKET),
             '{' => Ok(tokens::LEFT_BRACE),

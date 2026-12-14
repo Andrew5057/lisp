@@ -5,18 +5,18 @@ use thiserror::Error;
 
 #[must_use = "parsers are lazy and do nothing unless consumed"]
 pub struct Parser<I: Iterator> {
-    token_stream: Peekable<Enumerate<I>>,
+    tokens: Peekable<Enumerate<I>>,
 }
 
 impl<I: Iterator<Item = Token>> Parser<I> {
-    pub fn new(token_stream: impl IntoIterator<IntoIter = I>) -> Self {
+    pub fn new(tokens: impl IntoIterator<IntoIter = I>) -> Self {
         Self {
-            token_stream: token_stream.into_iter().enumerate().peekable(),
+            tokens: tokens.into_iter().enumerate().peekable(),
         }
     }
 
     fn try_lex_s_expr(&mut self) -> Option<Result<SExpr, ParseError>> {
-        Some(match self.token_stream.next()? {
+        Some(match self.tokens.next()? {
             (_, Token::LeftParen(left_paren_type)) => self.try_lex_list(left_paren_type),
             (index, Token::RightParen(paren_type)) => {
                 Err(ParseError::UnopenedParen { index, paren_type })
@@ -31,14 +31,14 @@ impl<I: Iterator<Item = Token>> Parser<I> {
     fn try_lex_list(&mut self, left_paren_type: ParenType) -> Result<SExpr, ParseError> {
         let mut list: Vec<SExpr> = Vec::new();
         loop {
-            match self.token_stream.peek() {
+            match self.tokens.peek() {
                 None => {
                     return Err(ParseError::UnclosedParen {
                         paren_type: left_paren_type,
                     });
                 }
                 Some(&(index, Token::RightParen(right_paren_type))) => {
-                    self.token_stream.next();
+                    self.tokens.next();
                     if left_paren_type == right_paren_type {
                         return Ok(SExpr::List(list));
                     }
