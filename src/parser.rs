@@ -15,21 +15,21 @@ impl<I: Iterator<Item = Token>> Parser<I> {
         }
     }
 
-    fn try_lex_s_expr(&mut self) -> Option<Result<SExpr, ParseError>> {
+    fn try_lex_s_expr(&mut self) -> Option<Result<ParsedSExpr, ParseError>> {
         Some(match self.tokens.next()? {
             (_, Token::LeftParen(left_paren_type)) => self.try_lex_list(left_paren_type),
             (index, Token::RightParen(paren_type)) => {
                 Err(ParseError::UnopenedParen { index, paren_type })
             }
-            (_, Token::Int(val)) => Ok(SExpr::Int(val)),
-            (_, Token::Symbol(val)) => Ok(SExpr::Symbol(val)),
-            (_, Token::Bool(val)) => Ok(SExpr::Bool(val)),
-            (_, Token::String(val)) => Ok(SExpr::String(val)),
+            (_, Token::Int(val)) => Ok(ParsedSExpr::Int(val)),
+            (_, Token::Symbol(val)) => Ok(ParsedSExpr::Symbol(val)),
+            (_, Token::Bool(val)) => Ok(ParsedSExpr::Bool(val)),
+            (_, Token::String(val)) => Ok(ParsedSExpr::String(val)),
         })
     }
 
-    fn try_lex_list(&mut self, left_paren_type: ParenType) -> Result<SExpr, ParseError> {
-        let mut list: Vec<SExpr> = Vec::new();
+    fn try_lex_list(&mut self, left_paren_type: ParenType) -> Result<ParsedSExpr, ParseError> {
+        let mut list: Vec<ParsedSExpr> = Vec::new();
         loop {
             match self.tokens.peek() {
                 None => {
@@ -40,7 +40,7 @@ impl<I: Iterator<Item = Token>> Parser<I> {
                 Some(&(index, Token::RightParen(right_paren_type))) => {
                     self.tokens.next();
                     if left_paren_type == right_paren_type {
-                        return Ok(SExpr::List(list));
+                        return Ok(ParsedSExpr::List(list));
                     }
                     return Err(ParseError::MismatchedParens {
                         index,
@@ -63,7 +63,7 @@ impl<I: Iterator<Item = Token>> Parser<I> {
 }
 
 impl<I: Iterator<Item = Token>> Iterator for Parser<I> {
-    type Item = Result<SExpr, ParseError>;
+    type Item = Result<ParsedSExpr, ParseError>;
 
     fn next(&mut self) -> Option<Self::Item> {
         self.try_lex_s_expr()
@@ -71,12 +71,12 @@ impl<I: Iterator<Item = Token>> Iterator for Parser<I> {
 }
 
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug)]
-pub enum SExpr {
+pub enum ParsedSExpr {
     Int(i32),
     Symbol(String),
     Bool(bool),
     String(String),
-    List(Vec<SExpr>),
+    List(Vec<ParsedSExpr>),
 }
 
 #[derive(Error, Clone, PartialEq, Debug)]
@@ -105,24 +105,24 @@ mod tests {
 
     const PAREN_TYPES: [ParenType; 3] = [ParenType::Paren, ParenType::Bracket, ParenType::Brace];
 
-    fn terminals() -> [(Token, SExpr); 6] {
+    fn terminals() -> [(Token, ParsedSExpr); 6] {
         [
-            (Token::Int(1), SExpr::Int(1)),
-            (Token::Int(-1), SExpr::Int(-1)),
+            (Token::Int(1), ParsedSExpr::Int(1)),
+            (Token::Int(-1), ParsedSExpr::Int(-1)),
             (
                 Token::Symbol("foo".to_owned()),
-                SExpr::Symbol("foo".to_owned()),
+                ParsedSExpr::Symbol("foo".to_owned()),
             ),
-            (Token::Bool(true), SExpr::Bool(true)),
-            (Token::Bool(false), SExpr::Bool(false)),
+            (Token::Bool(true), ParsedSExpr::Bool(true)),
+            (Token::Bool(false), ParsedSExpr::Bool(false)),
             (
                 Token::String("bar".to_owned()),
-                SExpr::String("bar".to_owned()),
+                ParsedSExpr::String("bar".to_owned()),
             ),
         ]
     }
 
-    fn assert_parses_to(tokens: impl IntoIterator<Item = Token>, expected: Vec<SExpr>) {
+    fn assert_parses_to(tokens: impl IntoIterator<Item = Token>, expected: Vec<ParsedSExpr>) {
         let parsed: Result<Vec<_>, _> = Parser::new(tokens).collect();
         assert_eq!(parsed, Ok(expected));
     }
@@ -138,7 +138,7 @@ mod tests {
     fn parses_empty_lists() {
         for paren_type in PAREN_TYPES {
             let tokens = [Token::LeftParen(paren_type), Token::RightParen(paren_type)];
-            assert_parses_to(tokens, vec![SExpr::List(vec![])]);
+            assert_parses_to(tokens, vec![ParsedSExpr::List(vec![])]);
         }
     }
 
@@ -151,7 +151,7 @@ mod tests {
                     terminal,
                     Token::RightParen(paren_type),
                 ];
-                let list_expr = SExpr::List(vec![s_expr]);
+                let list_expr = ParsedSExpr::List(vec![s_expr]);
                 assert_parses_to(tokens, vec![list_expr]);
             }
         }
@@ -170,7 +170,7 @@ mod tests {
     #[test]
     fn parses_flat_lists() {
         let s_exprs = terminals().map(|(_, s_expr)| s_expr).to_vec();
-        let expected = vec![SExpr::List(s_exprs)];
+        let expected = vec![ParsedSExpr::List(s_exprs)];
         for paren_type in PAREN_TYPES {
             let tokens = list_tokens(terminals().map(|(token, _)| token), paren_type);
             assert_parses_to(tokens, expected.clone());
@@ -183,8 +183,8 @@ mod tests {
             .map(|paren_type| list_tokens(terminals().map(|(token, _)| token), paren_type));
         let body_tokens = inner_token_lists.into_iter().flatten();
 
-        let inner_s_expr = SExpr::List(terminals().map(|(_, s_expr)| s_expr).to_vec());
-        let outer_s_expr = SExpr::List(vec![
+        let inner_s_expr = ParsedSExpr::List(terminals().map(|(_, s_expr)| s_expr).to_vec());
+        let outer_s_expr = ParsedSExpr::List(vec![
             inner_s_expr.clone(),
             inner_s_expr.clone(),
             inner_s_expr.clone(),
