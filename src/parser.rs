@@ -1,6 +1,9 @@
 use crate::lexer::{ParenType, Token};
 
-use std::iter::{Enumerate, Peekable};
+use std::{
+    collections::VecDeque,
+    iter::{Enumerate, Peekable},
+};
 use thiserror::Error;
 
 #[must_use = "parsers are lazy and do nothing unless consumed"]
@@ -29,7 +32,7 @@ impl<I: Iterator<Item = Token>> Parser<I> {
     }
 
     fn try_lex_list(&mut self, left_paren_type: ParenType) -> Result<ParsedSExpr, ParseError> {
-        let mut list: Vec<ParsedSExpr> = Vec::new();
+        let mut list = VecDeque::new();
         loop {
             match self.tokens.peek() {
                 None => {
@@ -54,7 +57,7 @@ impl<I: Iterator<Item = Token>> Parser<I> {
                         .expect("the None branch above guarantees this is Some");
                     match parsed_expr {
                         Err(_) => return parsed_expr,
-                        Ok(s_expr) => list.push(s_expr),
+                        Ok(s_expr) => list.push_back(s_expr),
                     }
                 }
             }
@@ -76,7 +79,7 @@ pub enum ParsedSExpr {
     Symbol(String),
     Bool(bool),
     String(String),
-    List(Vec<ParsedSExpr>),
+    List(VecDeque<ParsedSExpr>),
 }
 
 #[derive(Error, Clone, PartialEq, Debug)]
@@ -138,7 +141,7 @@ mod tests {
     fn parses_empty_lists() {
         for paren_type in PAREN_TYPES {
             let tokens = [Token::LeftParen(paren_type), Token::RightParen(paren_type)];
-            assert_parses_to(tokens, vec![ParsedSExpr::List(vec![])]);
+            assert_parses_to(tokens, vec![ParsedSExpr::List(VecDeque::new())]);
         }
     }
 
@@ -151,7 +154,7 @@ mod tests {
                     terminal,
                     Token::RightParen(paren_type),
                 ];
-                let list_expr = ParsedSExpr::List(vec![s_expr]);
+                let list_expr = ParsedSExpr::List(VecDeque::from([s_expr]));
                 assert_parses_to(tokens, vec![list_expr]);
             }
         }
@@ -169,7 +172,7 @@ mod tests {
 
     #[test]
     fn parses_flat_lists() {
-        let s_exprs = terminals().map(|(_, s_expr)| s_expr).to_vec();
+        let s_exprs = VecDeque::from(terminals().map(|(_, s_expr)| s_expr));
         let expected = vec![ParsedSExpr::List(s_exprs)];
         for paren_type in PAREN_TYPES {
             let tokens = list_tokens(terminals().map(|(token, _)| token), paren_type);
@@ -183,12 +186,12 @@ mod tests {
             .map(|paren_type| list_tokens(terminals().map(|(token, _)| token), paren_type));
         let body_tokens = inner_token_lists.into_iter().flatten();
 
-        let inner_s_expr = ParsedSExpr::List(terminals().map(|(_, s_expr)| s_expr).to_vec());
-        let outer_s_expr = ParsedSExpr::List(vec![
+        let inner_s_expr = ParsedSExpr::List(VecDeque::from(terminals().map(|(_, s_expr)| s_expr)));
+        let outer_s_expr = ParsedSExpr::List(VecDeque::from([
             inner_s_expr.clone(),
             inner_s_expr.clone(),
             inner_s_expr.clone(),
-        ]);
+        ]));
         let expected = vec![outer_s_expr];
 
         for paren_type in PAREN_TYPES {
